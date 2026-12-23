@@ -1,0 +1,44 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/preserve-prepend-prefix]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: 2607aba3aa8ad598a1948dea1b5d58541b71e1ba
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "2607aba3aa8ad598a1948dea1b5d58541b71e1ba"
+          test "$(git rev-parse HEAD^)" = "983960f52fbbe9572f06a1cb00b14d5ff3aab283"
+          test -z "$(gofmt -l tw/slicer.go tw/slicer_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- tw/slicer.go
+          if go test -count=1 -v -run '^TestSlicerPrependPreservesPrefix$' ./tw > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestSlicerPrependPreservesPrefix' "$RUNNER_TEMP/before.log"
+          git restore -- tw/slicer.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -count=1 -v -run '^TestSlicerPrependPreservesPrefix$' ./tw
+          go vet ./tw
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
