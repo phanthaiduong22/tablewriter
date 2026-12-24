@@ -1,0 +1,44 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/truncate-suffix-opener]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: 4dfac4ae555d73c4d638278357d86d6c3de745a1
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "4dfac4ae555d73c4d638278357d86d6c3de745a1"
+          test "$(git rev-parse HEAD^)" = "2ae2d84735576318a26ec236cbb0f50d01df0590"
+          test -z "$(gofmt -l pkg/twwidth/width.go pkg/twwidth/truncate_suffix_opener_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- pkg/twwidth/width.go
+          if go test -count=1 -v -run '^TestTruncateDanglingSuffix$' ./pkg/twwidth > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestTruncateDanglingSuffix' "$RUNNER_TEMP/before.log"
+          git restore -- pkg/twwidth/width.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -count=1 -v -run '^TestTruncateDanglingSuffix$' ./pkg/twwidth
+          go vet ./pkg/twwidth
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
